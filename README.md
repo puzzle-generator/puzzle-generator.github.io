@@ -18,16 +18,20 @@ Upload the contents of this project to the root of a GitHub repository. The app 
 
 ## Design a puzzle
 
-1. In **Layout**, choose a preset or upload an SVG. Filled shapes define the puzzle area. In your vector editor, use Subtract (evenodd) for holes. Strokes with no fill become fixed cuts. Choose Hexagon, Brick or Voronoi and set the piece size.
+1. In **Layout**, choose a preset or upload an SVG. Filled shapes define the puzzle area. In your vector editor, use Subtract (evenodd) for holes. Strokes with no fill become fixed cuts. Choose Hexagon, Brick or Voronoi and set the piece size. To place lettering, choose **Add text** and click the puzzle. Drag a field to move it. Choose left, center or right alignment to align each line to the placement point. Letter spacing adds a gap between letters as a percentage of font size (default 0%). Line spacing sets the baseline distance in the same units (default 120%). Liberation Sans is the default. Liberation Serif, Liberation Mono, Carlito and Caladea support **Bold** and **Italic**. Choose **Arial Black** for extra-heavy lettering when installed. Arial, Courier New, Georgia, Times New Roman, Trebuchet MS and Verdana appear when the browser can render them from the device. The letters’ outer and inner outlines become fixed cuts wherever they fall inside the puzzle. **Tile inside letters** is on by default for each field. Turn it off to keep the strokes solid while the openings, such as the middle of an O, still receive tiles.
 2. In **Physics**, choose Coil, Dendrite, Amoeba, Maze, Wave, Coral or Matrix. The **Settings** panel lets you change the growth target and forces. **Edit forces** opens the JavaScript.
 3. Run the simulation. Use **Kept** to compare with the last completed puzzle. Lock a favorite to keep it through several runs.
 4. In **Export**, set the height in millimetres and download the SVG.
+
+The default octopus is generated from the source artwork, a warped brick grid and the Coil solver. At 500 mm tall it uses 20 mm pieces, 60% grid noise, 1.5× noise scale and seed 7. Each free seam grows exponentially at a seeded rate. Half the seams receive an initial bow on average. Rest lengths grow for the first 320 of 596 iterations. The remaining iterations settle the curves under bending, contact and piece-area forces. The reported final edge-length ratio measures the smoothed cuts that go into the SVG. Export height and cut colors can be changed on the finished puzzle.
+
+![Archived 369-piece octopus beside the 373-piece default produced by the browser solver](images/octopus-comparison.png)
 
 In both **Layout** and **Physics**, type a value and press Enter or leave the field to apply it. Slider endpoints and increments only affect dragging. The numeric field shows the active value, including values outside the track. Iterations must be a positive integer. Extreme settings can take much longer to compute or produce invalid geometry.
 
 ## Geometry
 
-- `art.js` reads plain SVG paths and primitive shapes, resolves group transforms, and flattens Béziers. A compound path with an even-odd fill rule can define holes. Use strokes with no fill for internal cuts. The info button next to Upload SVG opens a format guide with a copyable sample, supported elements and file limits. Expand masks, text and references before importing. The octopus preset uses the cleaned contours, fixed strokes and three insert seeds in `octopus.json`. Uploading the matching original SVG also selects the cleaned geometry.
+- `art.js` reads plain SVG paths and primitive shapes, resolves group transforms, and flattens Béziers. A compound path with an even-odd fill rule can define holes. Use strokes with no fill for internal cuts. The info button next to Upload SVG opens a format guide with a copyable sample, supported elements and file limits. Expand masks, text and references before importing. The octopus preset uses the cleaned silhouette, nine openings and fixed interior strokes in `octopus.json`. Uploading the matching original SVG also selects the cleaned geometry.
 - `layout.js` generates brick or Voronoi edges, with a triangular point lattice for hexagons. It splits intersections and builds directed edge rings. Tiny clipped fragments merge through movable edges. The target piece size is the square root of nominal area in millimetres. **Grid noise** sets distortion strength. **Noise scale** multiplies the warp wavelengths from 0.5× to 4×, keeping the random site jitter unchanged. A scale of 1× reproduces earlier layouts.
 - `physics.js` evolves shared polylines in units of one nominal piece size. The solver grows rest lengths, biases initial bows, uses a signed-symmetric curvature preference and local curvature matching, repels nearby non-neighbors, protects the core of each piece, projects tight angles and rejects crossing moves. Locked vertices stay fixed.
 - `worker.js` isolates the layout and simulation from the UI. `finalize.js` smooths shared paths and exports one copy per seam in millimetres. The SVG groups are seams, artwork, and outline. Heights set on the export page rescale the drawing without resimulating it.
@@ -56,7 +60,7 @@ The default solver uses a module worker. For explicitly applied edits, `run-code
 
 ### Keep and compare
 
-The first completed run becomes the reference. Start a second run to compare it with the previous one using linked zoom and pan. Leaving a completed result for a new run makes it the next reference unless the lock is on. A paused or interrupted simulation never replaces the reference. Restore swaps completed results when unlocked. Lock preserves the reference until explicitly unlocked. The preview palettes are Lagoon, Birch and White. Export writes one copy of each cut, independent of the palette.
+The first completed run becomes the reference. Start a second run to compare it with the previous one using linked zoom and pan. Leaving a completed result for a new run makes it the next reference unless the lock is on. A paused or interrupted simulation never replaces the reference. Restore swaps completed results when unlocked. Lock preserves the reference until explicitly unlocked. The preview palettes are Original, Lagoon, Birch and White. Export writes one copy of each cut, independent of the palette.
 
 ### Sampling and simulated annealing
 
@@ -90,4 +94,4 @@ npm test
 
 The source modules live alongside the browser assets in `docs/`. The build script [scripts/build.sh](scripts/build.sh) generates `docs/vendor.js`, `docs/code-editor.js` and `docs/engine.txt`. Commit the updated bundles with the sources so that GitHub Pages serves the same solver for ordinary runs and custom scripts.
 
-Third-party notices for bundled libraries, icons and the font are in [docs/licenses.txt](docs/licenses.txt).
+Third-party notices for bundled libraries, icons and fonts are in [docs/licenses.txt](docs/licenses.txt).

@@ -1,7 +1,9 @@
+import {fonts,blackFamily,loadFont,availableFamilies,shapeText,drawTextHandles} from './lettering.js'
+import {layoutDefaults as defaults,physicsDefaults as forces} from './settings.js'
 import {Keep,readSaved,writeSaved} from './keep.js'
 import {styleParams,styles} from './styles.js'
 import {samples} from './samples.js'
-import {pointCount} from './physics.js'
+import {pointCount,growthFraction} from './physics.js'
 import {makeWorker} from './run-code.js'
 import * as hack from './hack.js'
 import {icons} from './icons.js'
@@ -11,17 +13,17 @@ import {rng} from './layout.js'
 const $=q=>document.querySelector(q),$$=q=>[...document.querySelectorAll(q)]
 const ico=(name,size=18)=>'<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">'+icons[name]+'</svg>'
 const esc=s=>String(s).replace(/[<>&"']/g,c=>'&#'+c.charCodeAt(0)+';')
-const defaults={height:500,tile:'hex',size:32,noise:20,noiseScale:1,seed:42}
-const forces={density:1,annealing:0,angle:72,...styleParams('Coil'),steps:360}
 const palettes={
   Lagoon:['#73c9bb','#f6be77','#80b8e2','#fa947f','#a6dcd4','#c0abdf','#f7d88c','#61b2b9','#efa2b1'],
+  Original:['#efb28d','#8bc9bc','#aebfea','#e5c57a','#bfabd7','#b9cd8e','#df9fac','#94c8df'],
   Birch:['#e4b782','#f5d7ac','#ebc797','#dcae74','#f3d1a3','#eac190'],
   White:['#ffffff']
 }
 const stepNames=['Layout','Physics','Simulate','Export']
 const canvas=$('#canvas'),ctx=canvas.getContext('2d'),stage=$('#stage')
 const params={...forces},opts={...defaults}
-let artwork={},name='Octopus',uploaded,customName,stageNo=0,g,frame,runner,job,task=0,status='idle',step=0,ratio=1,fast=false,colors=[],theme='Lagoon',view={z:1,x:0,y:0},outputHeight=500,layers=true
+let artwork={},name='Octopus',uploaded,customName,stageNo=0,g,frame,runner,job,task=0,status='idle',step=0,ratio=1,fast=false,colors=[],theme='Original',view={z:1,x:0,y:0},outputHeight=500,layers=true
+let lettering=[],selectedText=-1,placingText=false,textDrag,textPane
 let temperature=0
 let activeLayout=false,base,delay,toastTimer,renderID,sourceText=''
 function notify(text,ms=3800){
@@ -58,7 +60,13 @@ function makeColors(g){
  for(let [,,,i,j] of g.rods)if(i>=0&&j>=0&&i!==j){adj[i].add(j);adj[j].add(i)}
  for(let i of adj.map((_,i)=>i).sort((a,b)=>adj[b].size-adj[a].size)){
     const avail=list.filter(col=>![...adj[i]].some(j=>palette[j]===col))
-    palette[i]=avail[Math.floor(random()*avail.length)]||list[i%list.length]
+    if(theme==='Original'){
+      for(let k=0;k<list.length;k++){
+        const c=list[(3*i+k)%list.length]
+        if(avail.includes(c)){palette[i]=c;break}
+      }
+    }
+    palette[i]??=avail[Math.floor(random()*avail.length)]||list[i%list.length]
  }
  return palette
 }
@@ -74,7 +82,7 @@ function views(){
  $$('#swatches button').forEach((el,i)=>el.onclick=()=>{theme=Object.keys(palettes)[i];$('#swatches').hidden=true;views();paintColors();keepUI();draw()})
 }
 function draw(){cancelAnimationFrame(renderID);renderID=requestAnimationFrame(render)}
-let beforeExport='Lagoon',keptColors=[],comparing=false,storageWarning=false
+let beforeExport='Original',keptColors=[],comparing=false,storageWarning=false
 const memory=new Keep(saved=>writeSaved(saved).catch(()=>{
  if(!storageWarning)notify('Browser storage is unavailable. This comparison will last until you close the tab.')
  storageWarning=true
@@ -87,15 +95,22 @@ async function loadKept(){
  }catch{ /* In-memory comparisons are still available in private browsing. */ }
 }
 function snapshot(){
- return {name,uploaded,customName,opts:{...opts},params:{...params},g,frame,ratio,theme:stageNo===3?beforeExport:theme,
+ return {name,uploaded,customName,lettering:structuredClone(lettering),opts:{...opts},params:{...params},g,frame,ratio,theme:stageNo===3?beforeExport:theme,
     outputHeight:stageNo===3?outputHeight:opts.height,layers,scripts:hack.saveCode()}
 }
-function restoreKept(){
- if(!memory.kept)return
+async function restoreKept(){
+ const chosen=memory.kept
+ if(!chosen)return
+ const restoredFields=structuredClone(chosen.lettering||[])
+ if(restoredFields.length){
+   try{await Promise.all(restoredFields.map(loadFont))}catch(e){notify(e.message);return}
+   if(memory.kept!==chosen)return
+ }
  runner?.terminate();runner=null;job?.terminate();job=null;clearTimeout(delay);task++;activeLayout=false
  $('#working').hidden=true;$('#toast').hidden=true
  const saved=memory.restore()
  Object.assign(opts,defaults,saved.opts);Object.assign(params,forces,styleParams(saved.params.style),saved.params)
+ lettering=restoredFields;selectedText=-1;setPlacing(false)
  name=saved.name;customName=saved.customName;uploaded=saved.uploaded
  theme=saved.theme;outputHeight=saved.outputHeight;layers=saved.layers
  hack.loadCode(saved.scripts)
@@ -143,7 +158,7 @@ function keepUI(preserveMenu=false){
  }
  draw()
 }
-function paint(ctx,g,frame,colors,x,y,k,exporting){
+function paint(ctx,g,frame,colors,x,y,k,exporting,edit=false){
  ctx.save();ctx.translate(x-k*g.W/2,y-k*g.H/2);ctx.scale(k,k)
  ctx.lineJoin='round';ctx.lineCap='round'
  const p=frame.p
@@ -154,35 +169,48 @@ function paint(ctx,g,frame,colors,x,y,k,exporting){
  frame.tiles.forEach((rings,i)=>{
    ctx.beginPath();for(const r of rings){path(r);ctx.closePath()}
    ctx.fillStyle=colors[i];ctx.fill('evenodd')
+   if(theme==='Original'){
+     // The original renderer outlined each filled tile, including shared edges.
+     ctx.strokeStyle='#484747';ctx.lineWidth=g.H*.38/606;ctx.stroke()
+   }
  })
  for(const type of [0,2,1]){
+   if(!type&&theme==='Original')continue
    ctx.beginPath()
    for(const group of frame.groups)if(group.type===type)path(group.row)
    ctx.strokeStyle=theme==='White'?(exporting?(layers?['#0000ff','#ff0000','#008000'][type]:'#000'):'#243537'):type?'#173f41':'#294749'
    ctx.lineWidth=(type?1.65:1.03)*Math.min(1.7,Math.max(.63,Math.sqrt(k/40)))/k
+   if(theme==='Original'){
+     ctx.strokeStyle='#151515';ctx.lineWidth=g.H*.8/606
+   }
    ctx.stroke()
  }
+ const boxes=edit?drawTextHandles(ctx,lettering,g.W,g.H,k,selectedText,activeLayout||!!textDrag):[]
  ctx.restore()
+ return boxes
 }
 function render(){
  const w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(3,window.devicePixelRatio||1)
  if(!w||!h)return
  if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr)}
  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h)
+ textPane=null
  if(!g||!frame)return
  const half=comparing?w/2:w,small=h<500
  const top=small?47:73,foot=small?49:73,caption=comparing?(small?32:56):0
  const avail=Math.max(45,h-top-foot-caption)
  const width=half-(comparing||w<650?22:80)
  const y=(h+top+caption-foot)*.5+view.y
- function pane(pos,graph,drawing,fill){
+ function pane(pos,graph,drawing,fill,current=false){
    const k=view.z*Math.min(width/graph.W,avail/graph.H)
    ctx.save();ctx.beginPath();ctx.rect(pos,0,half,h);ctx.clip()
-   paint(ctx,graph,drawing,fill,pos+half/2+view.x,y,k,stageNo===3)
+   const cx=pos+half/2+view.x
+   const boxes=paint(ctx,graph,drawing,fill,cx,y,k,stageNo===3,current&&stageNo===0)
+   if(current)textPane={left:cx-k*graph.W/2,top:y-k*graph.H/2,k,boxes,start:pos}
    ctx.restore();return k
  }
  if(comparing)pane(0,memory.kept.g,memory.kept.frame,keptColors)
- const k=pane(comparing?half:0,g,frame,colors)
+ const k=pane(comparing?half:0,g,frame,colors,true)
  const px=k*g.H/(stageNo===3?outputHeight:opts.height)
  const len=[1,2,5,10,20,25,50,100,200,500,1000].filter(a=>px*a<Math.min(92,w*.17)).at(-1)||1
  $('#ruler').innerHTML=len+' mm<div style="width:'+Math.round(px*len)+'px"></div>'
@@ -198,9 +226,53 @@ function zoom(z,x=0,y=0){
  view.z=Math.max(.25,Math.min(16,z));view.x=x+(view.x-x)*view.z/old;view.y=y+(view.y-y)*view.z/old;draw()
 }
 const pointers=new Map
-canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY])}
-canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>pointers.delete(e.pointerId)
+function setPlacing(on){
+ placingText=on
+ canvas.classList.toggle('placing',on)
+ const button=$('#addText')
+ if(button){button.textContent=on?'Cancel placement':'Add text';button.setAttribute('aria-pressed',String(on))}
+}
+function textPosition(e){
+ const r=canvas.getBoundingClientRect(),x=e.clientX-r.left
+ if(!textPane||x<textPane.start)return
+ return [(x-textPane.left)/textPane.k,(e.clientY-r.top-textPane.top)/textPane.k]
+}
+canvas.onpointerdown=e=>{
+ canvas.setPointerCapture(e.pointerId)
+ const pt=stageNo===0&&!activeLayout&&textPosition(e)
+ if(pt&&!pointers.size&&!textDrag){
+   const [x,y]=pt
+   if(placingText){
+     if(x<0||x>g.W||y<0||y>g.H)return
+     lettering.push({x:x/g.W,y:y/g.H,size:.035,font:'sans-serif',text:'Text'})
+     selectedText=lettering.length-1;setPlacing(false);editText();recalc();draw()
+     $('#textValue').focus();$('#textValue').select();return
+   }
+   const hit=textPane.boxes.findLastIndex(b=>b&&x>=b.left&&x<=b.right&&y>=b.top&&y<=b.bottom)
+   if(hit!==selectedText){selectedText=hit;editText();draw()}
+   if(hit>=0){
+     const f=lettering[hit]
+     textDrag={id:e.pointerId,field:f,dx:f.x-x/g.W,dy:f.y-y/g.H}
+     return
+   }
+ }
+ pointers.set(e.pointerId,[e.clientX,e.clientY])
+}
+canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+ pointers.delete(e.pointerId)
+ if(textDrag?.id===e.pointerId){const moved=textDrag.moved;textDrag=null;if(moved)recalc();draw()}
+}
 canvas.onpointermove=e=>{
+ if(textDrag?.id===e.pointerId){
+   const pt=textPosition(e)
+   if(pt){
+     textDrag.moved=true
+     textDrag.field.x=Math.max(0,Math.min(1,pt[0]/g.W+textDrag.dx))
+     textDrag.field.y=Math.max(0,Math.min(1,pt[1]/g.H+textDrag.dy))
+     draw()
+   }
+   return
+ }
  let a=pointers.get(e.pointerId);if(!a)return
  let b=[e.clientX,e.clientY],delta=[b[0]-a[0],b[1]-a[1]],other=[...pointers].find(([i])=>i!==e.pointerId)?.[1]
  if(other){
@@ -226,11 +298,14 @@ function stop(){
  runner?.terminate();runner=null;step=0;ratio=1;status='idle';fast=false;frame=base
 }
 function layoutRequest(){
- return {type:'layout',opt:opts,art:name==='custom'?uploaded:artwork[name]}
+ const art=name==='custom'?uploaded:artwork[name]
+ const fields=lettering.map(f=>({x:f.x,y:f.y,size:f.size,tileInside:f.tileInside!==false,paths:shapeText(f).paths}))
+ return {type:'layout',opt:opts,art,fields}
 }
 function acceptGrid(data){
  clearTimeout(delay);job?.terminate();job=null;task++
  g=data.g;frame=base=geometry(g);activeLayout=false
+ if($('#textSize'))$('#textSize').value=+(lettering[selectedText].size*opts.height).toFixed(3)
  paintColors();stats();draw();nav();keepUI(true)
  $('#working').hidden=true
  if($('#next'))$('#next').disabled=false
@@ -244,7 +319,9 @@ function recalc(wait=0){
  activeLayout=true;nav()
  $('#working').textContent='Building grid…';$('#working').hidden=false
  const next=$('#next');if(next)next.disabled=true
- delay=setTimeout(()=>{
+ delay=setTimeout(async()=>{
+   try{await Promise.all(lettering.map(loadFont))}catch(e){if(id===task)problem(e.message);return}
+   if(id!==task)return
    const w=job=makeWorker(hack.edits(0,params.style))
    w.onerror=()=>problem('Unable to start the tiling engine. Reload to try again.')
    w.onmessage=({data})=>{
@@ -252,7 +329,7 @@ function recalc(wait=0){
      if(data.type==='error'){problem(data.message);return}
      if(data.type==='layout')acceptGrid(data)
    }
-   w.postMessage(layoutRequest())
+   try{w.postMessage(layoutRequest())}catch(e){problem(e.message)}
  },wait)
 }
 function problem(message){
@@ -262,7 +339,8 @@ function problem(message){
  hack.reportFailure(stageNo,params.style,String(message))
 }
 function start(){
- stop();temperature=Math.max(0,params.annealing)/100;stageNo=2;status='running';panel();stats();draw()
+ stop()
+ temperature=Math.max(0,params.annealing)/100;stageNo=2;status='running';panel();stats();draw()
  const w=runner=makeWorker(hack.edits(1,params.style))
  w.onerror=()=>problem('Simulation interrupted. Try fewer pieces or a lower growth target.')
  w.onmessage=({data:m})=>{
@@ -280,7 +358,7 @@ function progress(){
  if(!$('#progress'))return
  const pc=status==='done'?100:Math.min(99,Math.floor(100*step/params.steps))
  $('#progress').value=pc;$('#percent').textContent=pc+'%'
- $('#phase').textContent=status==='done'?'Complete':status==='paused'?'Paused':step<params.steps*.79?'Growing edges':'Smoothing'
+ $('#phase').textContent=status==='done'?'Complete':status==='paused'?'Paused':step<params.steps*growthFraction(params.style)?'Growing edges':'Smoothing'
  if(step===params.steps&&status!=='done')$('#phase').textContent='Adjusting junctions'
  if($('#heat'))$('#heat').textContent=+(100*temperature).toFixed(1)+'%'
  $('#iterations').textContent=step+' / '+params.steps
@@ -298,6 +376,7 @@ function go(n){
  if(n===stageNo||n!==0&&(!g||activeLayout))return
  if(n===2&&status==='idle')return start()
  if(n===3&&status!=='done')return
+ setPlacing(false);textDrag=null
  if(n<2){stop();draw()}
  if(n===3){outputHeight=memory.current?.outputHeight||opts.height;beforeExport=theme;theme='White';views();paintColors()}
  if(stageNo===3){theme=beforeExport;views();paintColors()}
@@ -313,7 +392,7 @@ const controls={
  noiseScale:['Noise scale',.5,4,.1,'×','Smaller values create local bends. Larger values move wider groups of tiles together. At 1× the pattern has its original scale. Set Grid noise above zero to see the effect.'],
  growth:['Growth target',1,4.5,.1,'×','Multiplier for the resting length of each free edge. Actual lengths depend on the other forces.'],
  bend:['Bend resistance',.6,3,.1,'','Higher values smooth out sharp bends.'],
- curl:['Curl',0,9,.5,'','Preferred curvature in either direction. Larger values encourage tighter curves away from piece centers.'],
+ curl:['Curl',0,12,.1,'','Preferred curvature in either direction. Larger values encourage tighter curves away from piece centers.'],
  clearance:['Clearance',.07,.25,.01,'','Target distance between unrelated edges as a fraction of piece size. This is a soft target.'],
  get head(){
    const allowZero=params.style==='Maze'||params.style==='Matrix'
@@ -398,6 +477,63 @@ function svgGuide(){
    catch{const range=document.createRange();range.selectNodeContents($('#modal pre'));const s=getSelection();s.removeAllRanges();s.addRange(range);$('#copySVG').textContent='Selected'}
  }
 }
+function editText(){
+ const editor=$('#textEditor')
+ if(!editor)return
+ editor.replaceChildren()
+ if(!lettering.length)return
+ editor.innerHTML='<label>Text field<select id="textList"><option value="-1">Select a field</option></select></label>'
+ const list=$('#textList'),title=(f,i)=>f.text.trim().split('\n')[0]||'Field '+(i+1)
+ lettering.forEach((f,i)=>list.add(new Option(title(f,i),i)))
+ list.value=selectedText
+ list.onchange=()=>{setPlacing(false);selectedText=Number(list.value);editText();draw()}
+ const f=lettering[selectedText]
+ if(!f)return
+ editor.insertAdjacentHTML('beforeend',
+   '<label>Text<textarea id="textValue" rows="2"></textarea></label>'+
+   '<div class="row textFace"><label>Font<select id="textFont"></select></label><label>Size (mm)<input type="number" step="any" min="0.01" id="textSize"></label></div>'+
+   '<div class="fontStyles"><label><input type="checkbox" id="textBold"> Bold</label><label><input type="checkbox" id="textItalic"> Italic</label></div>'+
+   '<fieldset class="textAlign"><legend>Alignment</legend><div>'+['left','center','right'].map(value=>'<label><input type="radio" name="textAlign" value="'+value+'">'+value+'</label>').join('')+'</div></fieldset>'+
+   '<div class="row"><label>Letter spacing (%)<input type="number" step="1" id="letterSpacing"></label><label>Line spacing (%)<input type="number" min="0" step="5" id="lineSpacing"></label></div>'+
+   '<div class="fontStyles"><label><input type="checkbox" role="switch" id="tileInside"> Tile inside letters</label></div>'+
+   '<button class="subtle" id="deleteText">Remove text</button>')
+ const input=$('#textValue'),font=$('#textFont'),size=$('#textSize')
+ input.value=f.text
+ input.oninput=()=>{f.text=input.value;list.selectedOptions[0].text=title(f,selectedText);recalc(200);draw()}
+ for(const [key,label] of Object.entries(fonts))font.add(new Option(label,key))
+ for(const family of availableFamilies())font.add(new Option(family,family))
+ const tileInside=$('#tileInside')
+ tileInside.checked=f.tileInside!==false
+ tileInside.onchange=()=>{f.tileInside=tileInside.checked;recalc();draw()}
+ const bold=$('#textBold'),italic=$('#textItalic')
+ const updateStyles=()=>{
+   bold.checked=f.font===blackFamily||!!f.bold;bold.disabled=f.font===blackFamily
+   italic.checked=!!f.italic
+ }
+ font.value=f.font;updateStyles()
+ font.onchange=()=>{f.font=font.value;updateStyles();recalc();draw()}
+ bold.onchange=italic.onchange=()=>{
+   if(!bold.disabled)f.bold=bold.checked
+   f.italic=italic.checked;recalc();draw()
+ }
+ for(const button of editor.querySelectorAll('[name=textAlign]')){
+   button.checked=button.value===(f.align??'left')
+   button.onchange=()=>{f.align=button.value;recalc();draw()}
+ }
+ for(const [prop,initial] of [['letterSpacing',0],['lineSpacing',1.2]]){
+   const control=$('#'+prop)
+   const refresh=()=>{control.value=+((f[prop]??initial)*100).toFixed(4)}
+   refresh()
+   control.onchange=()=>{
+     const v=control.valueAsNumber
+     if(Number.isFinite(v)&&(prop!=='lineSpacing'||v>=0)){f[prop]=v/100;recalc();draw()}
+     refresh()
+   }
+ }
+ size.value=+(f.size*opts.height).toFixed(3)
+ size.onchange=()=>{if(size.valueAsNumber>0)f.size=size.valueAsNumber/opts.height;size.value=+(f.size*opts.height).toFixed(3);recalc();draw()}
+ $('#deleteText').onclick=()=>{lettering.splice(selectedText,1);selectedText=-1;editText();recalc();draw()}
+}
 function panel(){
  const settings=$('#forceSettings')
  if(settings)settingsOpen=settings.open
@@ -408,8 +544,19 @@ function panel(){
  if(stageNo===0){
    fields.innerHTML='<div class="title"><h2>Shape</h2><div class="uploadGroup"><button id="svgHelp" title="SVG format guide" aria-label="SVG format guide">'+ico('info',18)+'</button><button class="upload">'+ico('upload',16)+'Upload SVG</button></div></div><div class="options art">'+Object.keys(presets).map(k=>'<button class="'+(name===k?'active':'')+'" aria-pressed="'+(name===k)+'" data-shape="'+k+'"><div class="thumb">'+artIcon(k)+'</div>'+k+'</button>').join('')+'</div>'+
    (uploaded?'<div class="filecard '+(name==='custom'?'active':'')+'"><button data-shape="custom">'+ico('file-code-2')+'<span>'+esc(customName)+'</span></button><button id="remove" aria-label="Remove upload">'+ico('x',16)+'</button></div>':'')+
+   '<hr><div class="title"><h2>Text</h2><button class="subtle" id="addText"></button></div><div id="textEditor"></div>'+
    '<hr><div class="title"><h2>Tiling</h2>'+hack.trigger(0,params.style,ico)+'</div><div class="options tiling">'+[['hex','Hexagon'],['brick','Brick'],['voronoi','Voronoi']].map(([k,v])=>'<button class="tile '+(opts.tile===k?'active':'')+'" aria-pressed="'+(opts.tile===k)+'" data-tile="'+k+'">'+tileIcon(k)+v+'</button>').join('')+'</div><div id="codePanel" hidden></div>'+
    field('size')+field('noise')+field('noiseScale')+'<div class="row seed"><label class="label" for="seed">Seed</label><div class="input"><input type="number" inputmode="numeric" id="seed" step="1" value="'+opts.seed+'"><button id="shuffle" aria-label="Randomize seed" title="Randomize seed">'+ico('shuffle',16)+'</button></div></div><hr><h2>Dimensions</h2>'+field('height')
+   editText();setPlacing(placingText)
+   $('#addText').onclick=async({currentTarget:button})=>{
+     if(placingText){setPlacing(false);return}
+     button.disabled=true
+     try{
+       await loadFont()
+       if(button.isConnected){setPlacing(true);notify('Click the puzzle to place text.')}
+     }catch(e){notify(e.message)}
+     finally{button.disabled=false}
+   }
    $('#svgHelp').onclick=svgGuide
    $('.upload').onclick=()=>$('#file').click()
    if(uploaded)$('#remove').onclick=()=>{uploaded=null;if(name==='custom'){name='Octopus';resetView();recalc()}panel()}
@@ -429,7 +576,7 @@ function panel(){
  }else if(stageNo===2){
    const complete=status==='done'
    fields.innerHTML='<h2>Simulation</h2><div class="progress"><div class="row"><strong id="percent"></strong><small id="phase"></small></div><progress id="progress" max="100" value="0"></progress></div><div class="controlrow">'+
-    (complete?'<button id="again" class="secondary" style="flex:1">'+ico('refresh-cw',17)+'Run again</button>':'<button class="primary" id="pause">'+(status==='paused'?ico('play')+'Resume':ico('pause')+'Pause')+'</button><button id="speed" class="secondary" title="Toggle fast preview">'+(fast?'Fast':'1×')+'</button><button id="again" aria-label="Restart simulation" title="Restart simulation" class="secondary">'+ico('rotate-ccw')+'</button>')+'</div><hr><h3>Run details</h3><div class="summary">'+row('Cut style',params.style)+row('Iterations','','iterations')+(params.annealing>0?(complete?row('Initial temperature',params.annealing+'%'):row('Temperature','','heat')):'')+row('Pieces',g.tiles.length)+row('Simulation points',pointCount(g,params).toLocaleString())+(complete?row('Junctions adjusted',Number(frame.polish?.adjusted)||0):'')+row('Growth target',params.growth+'×')+row('Edge length','','actual')+row('Grid seed',opts.seed)+'</div><p class="desc">'+(complete?'Zoom in to check the curves before exporting.'+(frame.polish?.fixed?' Some fixed cuts meet below the target angle.':''):'The outline and fixed artwork stay in place while shared edges grow.')+'</p>'
+    (complete?'<button id="again" class="secondary" style="flex:1">'+ico('refresh-cw',17)+'Run again</button>':'<button class="primary" id="pause">'+(status==='paused'?ico('play')+'Resume':ico('pause')+'Pause')+'</button><button id="speed" class="secondary" title="Toggle fast preview">'+(fast?'Fast':'1×')+'</button><button id="again" aria-label="Restart simulation" title="Restart simulation" class="secondary">'+ico('rotate-ccw')+'</button>')+'</div><hr><h3>Run details</h3><div class="summary">'+row('Cut style',params.style)+row('Iterations','','iterations')+(params.annealing>0?(complete?row('Initial temperature',params.annealing+'%'):row('Temperature','','heat')):'')+row('Pieces',g.tiles.length)+row('Simulation points',pointCount(g,params).toLocaleString())+(complete&&frame.polish?row('Junctions adjusted',Number(frame.polish.adjusted)||0):'')+row('Growth target',params.growth+'×')+row('Edge length','','actual')+row('Grid seed',opts.seed)+'</div><p class="desc">'+(complete?'Zoom in to check the curves before exporting.'+(frame.polish?.fixed?' Some fixed cuts meet below the target angle.':''):'The outline and fixed artwork stay in place while shared edges grow.')+'</p>'
    if(!complete){
      $('#pause').onclick=pause
      $('#speed').onclick=()=>{fast=!fast;$('#speed').textContent=fast?'Fast':'1×';if(status==='running')runner.postMessage({type:'resume',fast})}
@@ -465,7 +612,7 @@ function panel(){
 function mountEditor(){
  hack.mount({stage:stageNo,style:params.style,ico,
    payload:stageNo===0?layoutRequest:()=>({type:'check',params,g}),
-   commit:stageNo===0?acceptGrid:()=>{}
+   commit:stageNo===0?acceptGrid:showPointCount
  })
 }
 function save(){
@@ -488,20 +635,20 @@ async function loadFile(file){
 function setup(){
  $('#reset').innerHTML=ico('rotate-ccw',17)+'<span>Reset</span>'
  $('#reset').onclick=()=>dialog('Reset project?','<p>This restores the default layout and resets the editor. Your locked puzzle or latest completed run stays available.</p>','Reset project',()=>{
-    hack.resetCode();Object.assign(opts,defaults);Object.assign(params,forces);stageNo=0;name='Octopus';uploaded=null;theme='Lagoon';layers=true;resetView();views();panel();recalc()
+    lettering=[];selectedText=-1;setPlacing(false);hack.resetCode();Object.assign(opts,defaults);Object.assign(params,forces);stageNo=0;name='Octopus';uploaded=null;theme='Original';layers=true;resetView();views();panel();recalc()
  })
  $('#guide').innerHTML=ico('book-open',17)+'<span>Guide</span>';$('#guide').setAttribute('aria-label','Guide')
- $('#guide').onclick=()=>dialog('Puzzle Studio guide','<h3>Layout</h3><p>Pick a shape or drop an SVG onto the canvas. Filled areas become tiles. Strokes stay fixed, and small edge fragments merge with neighbors. In Layout and Physics, type a number directly to go beyond the slider range or between ticks. Press Enter or tap outside the box to apply it. Grid noise controls the amount of distortion. Noise scale controls how many neighboring tiles move together. Use plain paths and shapes. Set fill to none for strokes that should only act as cuts. Expand masks, text and symbols first. For a denser octopus, try Brick with a piece size of 20 mm and a height of 500 mm.</p><h3>Physics and simulation</h3><p>Choose a cut style and run it as is, or open <strong>Settings</strong> to adjust the forces, junction angle, iteration count and point density. Every step runs at the selected density. Matrix lets the springs grow freely, then brings in <strong>Axis alignment</strong> to favor horizontal and vertical segments. Lower it for softer turns or try it on another style. Turn up <strong>Simulated annealing</strong> to add random motion early in the run. It cools to zero for the final 20%. Change the grid seed to try a different sequence. The six presets are Coil interpretations of <a href="https://n-e-r-v-o-u-s.com/blog/?p=9738" target="_blank" rel="noopener noreferrer">Nervous System’s cut styles</a>. Choose less growth for thicker arms. Going back to the settings resets the run.</p><h3>Editing JavaScript</h3><p>Use Edit code in Layout or Edit forces in Physics. Each editor contains a full script. Start with combine() to change the weight of a force. Apply tests the script before using it. Restore resets the open script. Download your code to reuse it. Each force preset has its own edits.</p><h3>Keep and compare</h3><p>The last completed puzzle is kept in this browser. Compare shows both designs at the same zoom. Lock the reference to keep it across later runs. Restore brings back its exact cuts, settings and scripts.</p><h3>Inspect and export</h3><p>Drag to pan, scroll or pinch to zoom, and double-click to fit. Colors help identify pieces. The SVG contains centerlines only.</p><p>Your design stays in this browser. Download an SVG for a permanent copy. Clear a saved comparison from the Kept menu.</p>')
+ $('#guide').onclick=()=>dialog('Puzzle Studio guide','<h3>Layout</h3><p>Pick a shape or drop an SVG onto the canvas. Filled areas become tiles. Strokes stay fixed, and small edge fragments merge with neighbors. In Layout and Physics, type a number directly to go beyond the slider range or between ticks. Press Enter or tap outside the box to apply it. Grid noise controls the amount of distortion. Noise scale controls how many neighboring tiles move together. Use plain paths and shapes. Set fill to none for strokes that should only act as cuts. Expand masks, text and symbols first. Use Add text, click the puzzle, then choose a font, size and alignment. Letter and line spacing are percentages of font size. Choose Arial Black for extra-heavy lettering if installed. Turn off Tile inside letters to keep grid cuts out of the letter strokes. Drag a field to move it. Letter outlines become fixed cuts inside the puzzle. The octopus starts with a staggered brick grid. Its seed controls the grid distortion and the variation in seam growth.</p><h3>Physics and simulation</h3><p>Choose a cut style and run it as is, or open <strong>Settings</strong> to adjust the forces, junction angle, iteration count and point density. Every step runs at the selected density. Matrix lets the springs grow freely, then brings in <strong>Axis alignment</strong> to favor horizontal and vertical segments. Lower it for softer turns or try it on another style. Turn up <strong>Simulated annealing</strong> to add random motion early in the run. It cools to zero for the final 20%. Change the grid seed to try a different sequence. The six presets are Coil interpretations of <a href="https://n-e-r-v-o-u-s.com/blog/?p=9738" target="_blank" rel="noopener noreferrer">Nervous System’s cut styles</a>. Choose less growth for thicker arms. Going back to the settings resets the run.</p><h3>Editing JavaScript</h3><p>Use Edit code in Layout or Edit forces in Physics. Each editor contains a full script. Start with combine() to change the weight of a force. Apply tests the script before using it. Restore resets the open script. Download your code to reuse it. Each force preset has its own edits.</p><h3>Keep and compare</h3><p>The last completed puzzle is kept in this browser. Compare shows both designs at the same zoom. Lock the reference to keep it across later runs. Restore brings back its exact cuts, settings and scripts.</p><h3>Inspect and export</h3><p>Drag to pan, scroll or pinch to zoom, and double-click to fit. Colors help identify pieces. The SVG contains centerlines only.</p><p>Your design stays in this browser. Download an SVG for a permanent copy. Clear a saved comparison from the Kept menu.</p>')
  $('#zoom').innerHTML='<button title="Zoom out" aria-label="Zoom out">'+ico('minus')+'</button><button class="pct" title="Reset zoom">100%</button><button title="Zoom in" aria-label="Zoom in">'+ico('plus')+'</button><i></i><button aria-label="Fit to view" title="Fit to view">'+ico('scan',18)+'</button>'
  $$('#zoom button').forEach((b,i)=>b.onclick=[()=>zoom(view.z/1.25),resetView,()=>zoom(view.z*1.25),resetView][i])
  $('#wide').innerHTML=ico('maximize',19);$('#wide').onclick=fullscreen
  $('#colors').onclick=()=>$('#swatches').hidden=!$('#swatches').hidden
  document.addEventListener('pointerdown',e=>{if(!e.target.closest('.modes'))$('#swatches').hidden=true;if(!e.target.closest('#memory'))toggleKeptMenu(false)})
- document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(document.body.classList.contains('full'))fullscreen();$('#swatches').hidden=true;toggleKeptMenu(false)}})
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'){setPlacing(false);if(document.body.classList.contains('full'))fullscreen();$('#swatches').hidden=true;toggleKeptMenu(false)}})
  $('#file').onchange=e=>{loadFile(e.target.files[0]);e.target.value=''}
- document.ondragover=e=>{e.preventDefault();$('#drop').hidden=false}
+ document.ondragover=e=>{if(!e.dataTransfer.types.includes('Files'))return;e.preventDefault();$('#drop').hidden=false}
  document.ondragleave=e=>{if(!e.relatedTarget)$('#drop').hidden=true}
- document.ondrop=e=>{e.preventDefault();$('#drop').hidden=true;loadFile(e.dataTransfer.files[0])}
+ document.ondrop=e=>{if(!e.dataTransfer.types.includes('Files'))return;e.preventDefault();$('#drop').hidden=true;loadFile(e.dataTransfer.files[0])}
  new ResizeObserver(draw).observe(stage)
  views();panel();recalc();loadKept()
 }

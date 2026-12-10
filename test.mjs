@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs'
 import {layout} from './docs/layout.js'
 import {simulation} from './docs/physics.js'
 import {fromPath,presets} from './docs/art.js'
-import {finish,output} from './docs/finalize.js'
+import {finish,length as cutLength,output} from './docs/finalize.js'
 
 const octopus=JSON.parse(readFileSync(new URL('./docs/octopus.json',import.meta.url)))
 const options={height:500,size:32,tile:'hex',noise:20,seed:42}
@@ -358,3 +358,117 @@ for(const density of [1,2]){
  assert.ok(model.current.ratio()>1.35,'Amoeba lost its fingers')
 }
 console.log('Passed Amoeba junction checks at both point densities.')
+
+import {parse as parseFont} from './docs/fonts/opentype.js'
+import {fonts,shapeText} from './docs/lettering.js'
+import {layoutDefaults,physicsDefaults} from './docs/settings.js'
+const asset=name=>readFileSync(new URL('./docs/'+name,import.meta.url))
+const bytes=file=>file.buffer.slice(file.byteOffset,file.byteOffset+file.byteLength)
+const field={text:'O',font:'sans-serif',size:.18,x:.3,y:.45}
+const glyph=name=>shapeText(field,parseFont(bytes(asset('fonts/Liberation'+name+'-Regular.ttf')))).paths
+const paths=glyph('Sans')
+assert.equal(paths.length,2,'Both O contours must become fixed cuts')
+assert.notDeepEqual(glyph('Serif'),paths)
+assert.notDeepEqual(glyph('Mono'),paths)
+const lettered=layout(rectangle,{...options,height:100,size:50},rules,[{...field,paths}])
+const measured=lettered.rods.filter(r=>r[2]===2).reduce((n,[i,j])=>n+Math.hypot(...lettered.points[i].map((v,k)=>v-lettered.points[j][k])),0)
+const perimeter=paths.reduce((n,row)=>n+row.slice(1).reduce((s,p,i)=>s+Math.hypot(p[0]-row[i][0],p[1]-row[i][1]),0),0)
+assert.ok(Math.abs(measured-perimeter*field.size*lettered.H)<1e-6)
+const twoLines=shapeText({...field,text:'O\nO'},parseFont(bytes(asset('fonts/LiberationSans-Regular.ttf'))))
+assert.equal(twoLines.paths.length,4)
+assert.ok(twoLines.bottom>1)
+const moved=layout(rectangle,{...options,height:100,size:50},rules,[{...field,x:1.1,paths}])
+assert.equal(moved.rods.filter(r=>r[2]===2).length,0)
+assert.deepEqual([moved.W,moved.H],[lettered.W,lettered.H])
+const onHole=layout(fromPath('M0 0H100V100H0Z M20 20H80V80H20Z'),{...options,height:100,size:50},rules,[{...field,x:.45,y:.55,paths}])
+assert.equal(onHole.rods.filter(r=>r[2]===2).length,0)
+const textModel=runModel(lettered,{...physicsDefaults,steps:8})
+const fixedText=fixedCoordinates(textModel.current)
+for(let i=1;i<=8;i++)textModel.step(i)
+const textFrame=finish(textModel.current)
+assert.deepEqual(fixedCoordinates(textFrame),fixedText)
+assert.match(output(textFrame,lettered,500,true),/<g id="artwork" stroke="#008000">/)
+
+// Two square O's cross the same regular grid. Switch off just the first one.
+const square=(lo,hi)=>[[lo,lo],[hi,lo],[hi,hi],[lo,hi],[lo,lo]]
+const outlined={x:.05,y:0,size:1,paths:[square(.2,.8),square(.4,.6).reverse()]}
+const adjacent={...outlined,x:.55}
+const lattice={...rules,hex:()=>[
+ ...Array.from({length:20},(_,i)=>[[i+.5,0],[i+.5,10]]),
+ ...Array.from({length:10},(_,i)=>[[0,i+.5],[20,i+.5]])
+]}
+const buildLetters=(first,second)=>layout(rectangle,{...options,height:100,size:10,tile:'hex'},lattice,[first,second])
+const tiledLetters=buildLetters(outlined,adjacent)
+const solid=buildLetters({...outlined,tileInside:false},adjacent)
+assert.deepEqual(tiledLetters,buildLetters({...outlined,tileInside:true},adjacent))
+const seamCounts=g=>{
+ const counts={stroke:0,counter:0,neighbor:0}
+ for(const [a,b,type] of g.rods){
+   if(type)continue
+   const x=(g.points[a][0]+g.points[b][0])/2,y=(g.points[a][1]+g.points[b][1])/2
+   if(x>3&&x<9&&y>2&&y<8){
+     if(x>5&&x<7&&y>4&&y<6)counts.counter++
+     else counts.stroke++
+   }
+   if(x>13&&x<19&&y>2&&y<8)counts.neighbor++
+ }
+ return counts
+}
+const tiledCounts=seamCounts(tiledLetters),solidCounts=seamCounts(solid)
+assert.ok(tiledCounts.stroke>0&&tiledCounts.counter>0&&tiledCounts.neighbor>0)
+assert.deepEqual(solidCounts,{...tiledCounts,stroke:0})
+assert.equal(solid.openEnds,0)
+assert.ok(solid.tiles.some(rings=>rings.length===2),'The solid O must be one piece with a hole')
+assert.ok(solid.tiles.length<tiledLetters.tiles.length)
+const solidModel=runModel(solid,{...physicsDefaults,steps:12})
+const solidWalls=fixedCoordinates(solidModel.current)
+for(let i=1;i<=12;i++)solidModel.step(i)
+assert.deepEqual(fixedCoordinates(finish(solidModel.current)),solidWalls)
+const markedOctopus=layout(octopus,layoutDefaults,rules,[{...field,x:.62,y:.18,size:.035,paths}])
+const freshOctopus=layout(octopus,layoutDefaults)
+assert.ok(markedOctopus.tiles.length>freshOctopus.tiles.length)
+console.log('Passed generated octopus lettering and editable fixed letter contours, counters, clipping, simulation and export.')
+
+for(const [key,family] of Object.entries(fonts)){
+ const outlines=new Set()
+ const styles=[['Regular',false,false],['Bold',true,false],['Italic',false,true],['BoldItalic',true,true]]
+ for(const [style,bold,italic] of styles){
+   const ext=family.startsWith('Liberation')&&style==='Regular'?'ttf':'woff'
+   const face=parseFont(bytes(asset('fonts/'+family.replaceAll(' ','')+'-'+style+'.'+ext)))
+   const shape=shapeText({...field,text:'O & B',font:key,bold,italic},face)
+   outlines.add(JSON.stringify(shape.paths))
+ }
+ assert.equal(outlines.size,styles.length,family+' faces must have distinct cut geometries')
+}
+
+const sans=parseFont(bytes(asset('fonts/LiberationSans-Regular.ttf')))
+const paragraph={...field,text:'OO\n\nO'}
+const defaultLines=shapeText(paragraph,sans)
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,a+' differs from '+b)
+for(const tracking of [0,.1,-.05]){
+ for(const [align,factor] of [['left',0],['center',-.5],['right',-1]]){
+   Object.assign(paragraph,{align,letterSpacing:tracking,lineSpacing:1.7})
+   const aligned=shapeText(paragraph,sans)
+   for(const [i,ring] of aligned.paths.entries()){
+     const offset=i<4?factor*(sans.getAdvanceWidth('OO',1)+tracking):factor*sans.getAdvanceWidth('O',1)
+     ring.forEach(([x,y],j)=>{
+       close(x,defaultLines.paths[i][j][0]+offset+(i===2||i===3?tracking:0))
+       close(y,defaultLines.paths[i][j][1]+(i>=4?1:0))
+     })
+     assert.deepEqual(ring[0],ring.at(-1))
+   }
+ }
+}
+
+// The archived run had 369 pieces and a finished free-seam length ratio of 2.53.
+assert.ok(freshOctopus.tiles.length>=350&&freshOctopus.tiles.length<=390)
+assert.equal(freshOctopus.openEnds,0)
+assert.notDeepEqual(layout(octopus,{...layoutDefaults,seed:29}).rods,freshOctopus.rods)
+const defaultModel=runModel(freshOctopus,physicsDefaults)
+const octopusOutline=fixedCoordinates(defaultModel.current)
+for(let i=1;i<=physicsDefaults.steps;i++)defaultModel.step(i)
+const defaultResult=finish(defaultModel.current)
+const defaultLength=cutLength(defaultResult,0)/defaultModel.current.initial
+assert.ok(defaultLength>2.4&&defaultLength<2.7)
+assert.deepEqual(fixedCoordinates(defaultResult),octopusOutline)
+console.log('Passed all bundled font faces and the live default octopus simulation.')

@@ -101,7 +101,7 @@ export function coral(p, c) {
 }
 
 export const styles = {
-  Coil: {pattern:coil, growth:3,bend:2.1,curl:4,clearance:.14,head:.26,repel:4,detail:0,description:'Long, curling arms with rounded centers.'},
+  Coil: {pattern:coil, growth:3,bend:1.7,curl:9.7,clearance:.137,head:.26,repel:3.90625,detail:32,description:'Long, curling arms with rounded centers.'},
   Dendrite: {pattern:dendrite,growth:3.2,bend:1.5,curl:4,clearance:.15,head:.24,repel:5.5,detail:34,description:'Forked, crystal-like branches.'},
   Amoeba: {pattern:amoeba,growth:2.5,bend:1.4,curl:6,clearance:.085,head:.29,repel:4,detail:29,description:'Rows of small, rounded fingers.'},
   Maze: {pattern:maze,growth:4.2,bend:2.6,curl:1.5,clearance:.12,head:.11,repel:5,detail:0,description:'Long, tightly packed paths that wind through each other.'},

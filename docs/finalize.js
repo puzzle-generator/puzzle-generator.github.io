@@ -1,10 +1,10 @@
 import {polishJunctions} from './polish.js'
 // Smooth each shared cut once. Reject a proposed corner cut if a nonincident
 // segment touches its swept triangle. Only free, non-junction vertices move.
-export function finish(input,passes=input.alignment>=14?0:2){
+export function finish(input,passes=input.alignment>=14?0:input.style==='Coil'?3:2){
  let {groups,tiles,p}=input
  // Reduce corner rounding continuously as the user increases axis alignment.
- const rounding=.19*(1-Math.min(1,Math.max(0,(input.alignment??0)/14)))
+ const rounding=(input.style==='Coil'?.125:.19)*(1-Math.min(1,Math.max(0,(input.alignment??0)/14)))
  for(let pass=0;pass<passes;pass++){
    const n=p.length/2,xy=[...p],lookup=new Map,grid=new Map,links=[],unit=.21
    const idx=(x,y)=>x+16384*y
@@ -65,11 +65,15 @@ export function finish(input,passes=input.alignment>=14?0:2){
 export function geometry(g){
  return {p:new Float64Array(g.points.flat()),tiles:g.tiles,groups:g.rods.map(([a,b,type])=>({row:[a,b],type}))}
 }
-export function length(frame){
+export function length(frame,type){
  let total=0;const p=frame.p
- for(const {row} of frame.groups)for(let i=1;i<row.length;i++){
-   let a=row[i-1]*2,b=row[i]*2
-   total+=Math.hypot(p[a]-p[b],p[a+1]-p[b+1])
+ for(const group of frame.groups){
+   if(type!==undefined&&group.type!==type)continue
+   const row=group.row
+   for(let i=1;i<row.length;i++){
+     const a=row[i-1]*2,b=row[i]*2
+     total+=Math.hypot(p[a]-p[b],p[a+1]-p[b+1])
+   }
  }
  return total
 }

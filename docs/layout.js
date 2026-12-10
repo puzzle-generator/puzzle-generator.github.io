@@ -14,6 +14,22 @@ function winding(p,l){
  }
  return count
 }
+function solidLetterMask(field,W,H){
+ const rings=field.paths.map(path=>{
+   let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity
+   for(const [x,y] of path){
+     left=Math.min(left,x);right=Math.max(right,x)
+     top=Math.min(top,y);bottom=Math.max(bottom,y)
+   }
+   return {path,left,right,top,bottom}
+ })
+ return ([x,y])=>{
+   const p=[(x-W*field.x)/(H*field.size),(y-H*field.y)/(H*field.size)]
+   let sum=0
+   for(const r of rings)if(p[0]>=r.left&&p[0]<=r.right&&p[1]>=r.top&&p[1]<=r.bottom)sum+=winding(p,r.path)
+   return sum!==0
+ }
+}
 function grid(W,H,opt,rules){
  const {tile,seed,noiseScale=1}=opt,noise=opt.noise/100,random=rng(seed)
  const valid=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<W+512&&Math.abs(p[1])<H+512
@@ -89,7 +105,8 @@ function node(segments){
      const a=k[j-1][1],b=k[j][1]
      if(a===b)continue
      const key=Math.min(a,b)*1e6+Math.max(a,b)
-     if(!arcs.has(key)||arcs.get(key).type<e.type)arcs.set(key,{a,b,type:e.type})
+     const previous=arcs.get(key)
+     if(!previous||previous.type<e.type&&(!e.letter||!previous.type))arcs.set(key,{a,b,type:e.type,letter:e.letter})
    }
  }
  return {points,edges:[...arcs.values()]}
@@ -127,7 +144,7 @@ function faces(pts,edges,inside,seeds){
  }
  return loops
 }
-export function layout(art,opt,rules=defaults){
+export function layout(art,opt,rules=defaults,fields=[]){
  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity
  for(let l of [...art.fills.flatMap(f=>f.paths),...art.lines])for(let [x,y] of l){
    x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)
@@ -141,7 +158,7 @@ export function layout(art,opt,rules=defaults){
    return f.even?(n&1):n!==0
  })
  let segments=[]
- function add(a,b,type){if(dist(a,b)>1e-7)segments.push({a,b,type})}
+ function add(a,b,type,letter=false){if(dist(a,b)>1e-7)segments.push({a,b,type,letter})}
  function path(l,type){for(let i=1;i<l.length;i++)add(l[i-1],l[i],type)}
  for(let f of fills)for(let l of f.paths)path(l,1)
  for(let l of lines)path(l,2)
@@ -165,10 +182,27 @@ export function layout(art,opt,rules=defaults){
    }
  }
  for(let [a,b] of edges)add(a,b,0)
+ for(const {x,y,size,paths} of fields)for(const ring of paths){
+   const points=ring.map(([u,v])=>[W*x+H*size*u,H*(y+size*v)])
+   for(let i=1;i<points.length;i++){
+     const a=points[i-1],b=points[i]
+     let enter=0,exit=1
+     for(const [k,max] of [[0,W],[1,H]]){
+       const d=b[k]-a[k]
+       if(!d){if(a[k]<0||a[k]>max)exit=-1;continue}
+       const lo=-a[k]/d,hi=(max-a[k])/d
+       enter=Math.max(enter,Math.min(lo,hi));exit=Math.min(exit,Math.max(lo,hi))
+     }
+     if(enter<exit)add(mix(a,b,enter),mix(a,b,exit),2,true)
+   }
+ }
  let {points:P,edges:E}=node(segments)
+ const solidLetters=fields.filter(f=>f.tileInside===false).map(f=>solidLetterMask(f,W,H))
  E=E.filter(e=>{
    let a=P[e.a],b=P[e.b],m=mix(a,b,.5)
-   if(!e.type)return inside(m)
+   // Clip movable seams and letter outlines at the artwork, including its holes.
+   if(!e.type)return inside(m)&&!solidLetters.some(contains=>contains(m))
+   if(e.letter)return inside(m)
    const k=1e-6/dist(a,b),x=k*(a[1]-b[1]),y=k*(b[0]-a[0])
    if(!!inside([m[0]+x,m[1]+y])!==!!inside([m[0]-x,m[1]-y])){e.type=1;return true}
    return e.type===2

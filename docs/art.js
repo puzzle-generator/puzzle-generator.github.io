@@ -5,7 +5,7 @@ export const presets={
  Whale:'M33 67C44 28 84 16 123 31C150 42 153 71 187 66C189 53 183 47 176 40C191 38 203 46 208 56Q216 41 239 44C219 55 232 72 206 75Q198 75 196 79C184 114 154 118 118 115Q106 134 78 135Q84 121 83 112C54 109 36 95 30 84Q26 76 33 67Z',
  Butterfly:'M100 78C93 65 88 71 85 75C63 40 17 8 7 23C-3 37 6 88 38 108Q42 110 36 114C15 131 25 168 45 179C64 191 84 159 93 133C94 158 106 158 107 133C116 159 136 191 155 179C175 168 185 131 164 114Q158 110 162 108C194 88 203 37 193 23C183 8 137 40 115 75C112 71 107 65 100 78Z',
 }
-function flatten(d,m){
+export function flatten(d,m,pathTolerance){
  const path=svgpath(d).abs().unshort().unarc().matrix(m)
  if(path.err)throw Error('Could not read a path in the SVG.')
  // Use one tolerance across a path so long curves stay smooth at print scale.
@@ -17,7 +17,7 @@ function flatten(d,m){
      loY=Math.min(loY,v[i+1]);hiY=Math.max(hiY,v[i+1])
    }
  })
- const tolerance=Math.max(1e-8,(hiX-loX)*.00008,(hiY-loY)*.00008)
+ const tolerance=pathTolerance??Math.max(1e-8,(hiX-loX)*.00008,(hiY-loY)*.00008)
  const chunks=[];let p=[0,0],pts
  const add=q=>{if(!pts)throw Error('The path needs a move command.');if(!pts.length||dist(p,q)>1e-10)pts.push(q);p=q}
  const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),mid=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2]

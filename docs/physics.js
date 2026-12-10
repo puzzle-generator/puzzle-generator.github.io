@@ -15,6 +15,9 @@ function divisions(len,type,params){
  const count=Math.max(base,Math.round(len*(params.detail||0)))
  return density*Math.max(1,Math.round(count*scale))
 }
+export function growthFraction(style){
+ return style==='Coil'?320/596:.79
+}
 export function pointCount(g,params){
  let n=g.points.length
  for(const [a,b,type] of g.rods){
@@ -28,9 +31,11 @@ export function simulation(g,params,rules=defaults){
  const angle=params.angle??72
  const targetAngle=Math.min(115,angle+13)*Math.PI/180
  const {growth,bend,curl,clearance,repel,head,steps}=params
+ const coil=params.style==='Coil',growSteps=steps*growthFraction(params.style)
  const rnd=rng(g.seed+73),points=g.points.slice(),groups=[],edgeMap=new Map(),fixed=new Set
  let pairId=(a,b)=>a*1000000+b
  const edges=[],chains=[],arcs=[],samples=[]
+ let rateSum=0,freeRods=0
  const pattern=rules.pattern===defaults.pattern?(styles[params.style]?.pattern||defaults.pattern):rules.pattern
  for(let [a,b,type,i,j] of g.rods){
     let [x,y]=points[a],[u,v]=points[b],len=Math.hypot(u-x,v-y)
@@ -41,17 +46,20 @@ export function simulation(g,params,rules=defaults){
     row.push(b)
     edgeMap.set(pairId(a,b),row.slice(0,-1));edgeMap.set(pairId(b,a),row.slice(1).reverse())
     let sign=rnd()<.5?1:-1
+    const rate=coil&&!type ? .88+.24*rnd() : 1
+    if(!type){rateSum+=rate;freeRods++}
     for(let k=0;k<n;k++){
       const dist=(Math.min(k,n-1-k)+.5)*len/n
-      edges.push([row[k],row[k+1],type,len/n,dist])
+      edges.push([row[k],row[k+1],type,len/n,dist,rate])
     }
     if(!type){
       const amp=(.55+.65*rnd())*sign
+      const bowAmplitude=coil?(rnd()<.5?len*amp:0):amp
       for(let k=1;k<n;k++){
         const idx=row[k]
         samples[idx]={u:k/n,sign,span:len,tx:(u-x)/len,ty:(v-y)/len,variation:(Math.abs(amp)-.55)/.65,
           baseX:points[idx][0],baseY:points[idx][1],junction:false,index:idx,x:0,y:0}
-        arcs.push([idx,-(v-y)/len,(u-x)/len,amp*Math.sin(Math.PI*k/n),i,j])
+        arcs.push([idx,-(v-y)/len,(u-x)/len,bowAmplitude*Math.sin(Math.PI*k/n),i,j])
         chains.push([row[k-1],idx,row[k+1],k===1?0:row[k-2],k===n-1?0:row[k+2],i,j])
       }
     }
@@ -77,8 +85,8 @@ export function simulation(g,params,rules=defaults){
  const adj=points.map(()=>[]),moving=[],freeEdge=[],lock=new Uint8Array(n)
  for(let i of fixed)lock[i]=1
  for(let i=0;i<n;i++)if(!lock[i])moving.push(i)
- const M=edges.length,src=new Int32Array(M),dst=src.slice(),rest=new Float64Array(M),endDistance=new Float64Array(M),walls=new Uint8Array(M)
- edges.forEach(([a,b,t,l,w],k)=>{src[k]=a;dst[k]=b;rest[k]=l;endDistance[k]=w;walls[k]=t;if(!t)freeEdge.push(k);adj[a].push(b);adj[b].push(a)})
+ const M=edges.length,src=new Int32Array(M),dst=src.slice(),rest=new Float64Array(M),endDistance=new Float64Array(M),walls=new Uint8Array(M),rate=new Float64Array(M)
+ edges.forEach(([a,b,t,l,w,r],k)=>{src[k]=a;dst[k]=b;rest[k]=l;rate[k]=r;endDistance[k]=w;walls[k]=t;if(!t)freeEdge.push(k);adj[a].push(b);adj[b].push(a)})
  // Apply the angular energy both at the tangent and at a short chord.
  // A finite chord prevents the first few points from immediately folding back.
  const fans=[],branches=new Map
@@ -260,6 +268,29 @@ export function simulation(g,params,rules=defaults){
      f[i]=total[0];f[i+1]=total[1]
    }
  }
+ // As in the rod solver, pressure opposes fractional changes in piece area.
+ // Signed rings include holes. Each shared seam receives both pieces' forces.
+ function area(rings){
+   let twice=0
+   for(const row of rings)for(let k=0,j=row.length-1;k<row.length;j=k++){
+     const a=2*row[j],b=2*row[k]
+     twice+=p[a]*p[b+1]-p[b]*p[a+1]
+   }
+   return twice/2
+ }
+ const restAreas=coil?tiles.map(area):[]
+ const logGrowth=coil&&growth>0&&rateSum>0?Math.log(growth)*freeRods/rateSum:0
+ function areaPressure(){
+   tiles.forEach((rings,i)=>{
+     const rest=restAreas[i]
+     if(Math.abs(rest)<1e-9)return
+     const pressure=.3*(rest-area(rings))/Math.abs(rest)
+     for(const row of rings)for(let k=0;k<row.length;k++){
+       const a=2*row[(k+row.length-1)%row.length],b=2*row[k],c=2*row[(k+1)%row.length]
+       body[b]+=pressure*(p[c+1]-p[a+1]);body[b+1]+=pressure*(p[a]-p[c])
+     }
+   })
+ }
  // Implicit smoothing of point velocities along each densely sampled branch.
  // Invert I - alpha * Laplacian with the endpoint velocities held fixed.
  const diag=new Float64Array(n)
@@ -291,7 +322,7 @@ export function simulation(g,params,rules=defaults){
  const wave=params.style==='Wave',denseAmoeba=params.style==='Amoeba'&&density>1
  const settling=wave?18:denseAmoeba?Math.min(steps*.22,36):0
  function relax(step){
-    const t=Math.min(1,step/(steps*.79)),target=1+(growth-1)*t,
+    const t=Math.min(1,step/growSteps),target=1+(growth-1)*t,
      prog=Math.min(1,.36+.86*t),cool=Math.min(1,.18+(1-step/steps)*9)
     const smooth=settling?Math.min(1, Math.max(0,(step-steps+settling)/(settling*5/9))) *
       bend*(wave ? .54 : Math.min(2.4,.8*(density-1))):0
@@ -306,7 +337,8 @@ export function simulation(g,params,rules=defaults){
         const [ax,ay]=vector(rules.alignment(x,y,strength),'axis alignment force')
         alignment[i]+=ax;alignment[i+1]+=ay;alignment[j]-=ax;alignment[j+1]-=ay
       }
-      const m=rules.spring(d,rest[k],target,t,endDistance[k],params)/d
+      const rodTarget=coil&&growth>0?Math.exp(logGrowth*t*rate[k]):target
+      const m=rules.spring(d,rest[k],rodTarget,t,endDistance[k],params)/d
       x*=m;y*=m;spring[i]+=x;spring[i+1]+=y;spring[j]-=x;spring[j+1]-=y
     }
     for(let k=0;k<chains.length;k++){
@@ -314,7 +346,9 @@ export function simulation(g,params,rules=defaults){
       a*=2;b*=2;c*=2
       const x=p[b],y=p[b+1],ux=x-p[a],uy=y-p[a+1],vx=p[c]-x,vy=p[c+1]-y
       const ul=Math.sqrt(ux*ux+uy*uy)||1e-7,vl=Math.sqrt(vx*vx+vy*vy)||1e-7
-      let dx=vx/vl-ux/ul,dy=vy/vl-uy/ul,ang2=dx*dx+dy*dy
+      let dx=vx/vl-ux/ul,dy=vy/vl-uy/ul
+      const turn=coil?Math.atan2(ux*vy-uy*vx,ux*vx+uy*vy):0
+      const ang2=coil?turn*turn:dx*dx+dy*dy
       let near=1
       for(let id of [i,j]){
         if(id<0)continue
@@ -332,8 +366,7 @@ export function simulation(g,params,rules=defaults){
         bending[b]+=smooth*(vx*ul-ux*vl)/den
         bending[b+1]+=smooth*(vy*ul-uy*vl)/den
       }
-      const coeff=rules.bending((ul+vl)*.5,ang2,near,bendStrength,curl,t)
-      dx*=coeff;dy*=coeff
+      const coeff=rules.bending((ul+vl)*.5,ang2,near,bendStrength,curl,t,params)
       // Match neighboring curvature more strongly for nearby values.
       if(prev&&after){
         let mx=(p[prev*2]-4*p[a]+6*x-4*p[c]+p[after*2]),my=p[prev*2+1]-4*p[a+1]+6*y-4*p[c+1]+p[after*2+1]
@@ -341,7 +374,18 @@ export function simulation(g,params,rules=defaults){
         const rx=-B*mx,ry=-B*my
         matching[b]+=rx;matching[b+1]+=ry;matching[a]-=.5*rx;matching[a+1]-=.5*ry;matching[c]-=.5*rx;matching[c+1]-=.5*ry
       }
-      bending[b]+=dx;bending[b+1]+=dy;bending[a]-=.5*dx;bending[a+1]-=.5*dy;bending[c]-=.5*dx;bending[c+1]-=.5*dy
+      if(coil){
+        // Differentiate the signed turn. Both endpoint forces are normal to
+        // their own segment, so bending a tight tip cannot shorten its rod.
+        const moment=.25*coeff*(ul+vl)*turn
+        const ax=moment*uy/(ul*ul),ay=-moment*ux/(ul*ul)
+        const cx=moment*vy/(vl*vl),cy=-moment*vx/(vl*vl)
+        bending[a]+=ax;bending[a+1]+=ay;bending[c]+=cx;bending[c+1]+=cy
+        bending[b]-=ax+cx;bending[b+1]-=ay+cy
+      }else{
+        dx*=coeff;dy*=coeff
+        bending[b]+=dx;bending[b+1]+=dy;bending[a]-=.5*dx;bending[a+1]-=.5*dy;bending[c]-=.5*dx;bending[c+1]-=.5*dy
+      }
       if(t<.36||rules.bow!==defaults.bow){
         let arc=arcs[k],z=rules.bow(arc[3],t)
         bow[b]+=arc[1]*z;bow[b+1]+=arc[2]*z
@@ -365,6 +409,7 @@ export function simulation(g,params,rules=defaults){
         for(let k=buckets[x];k>=0;k=next[k])contact(a,k,prog)
       for(let k of big)contact(a,k,prog)
     }
+    if(coil)areaPressure()
     combineTerms(step,t)
     if(density>1){
       for(const j of fixed)f[2*j]=f[2*j+1]=0

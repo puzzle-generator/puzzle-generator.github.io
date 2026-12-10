@@ -1,6 +1,6 @@
 import {layout} from './layout.js'
 import {runModel} from './physics.js'
-import {finish} from './finalize.js'
+import {finish,length} from './finalize.js'
 import {defaults} from './rules.js'
 
 let model,steps,step=0,paused=true,timer,fast=false
@@ -36,7 +36,7 @@ function tick(){
    if(step===steps){
       postMessage({type:'finishing',step,ratio:sim.ratio()})
       const frame=finish(sim)
-      postMessage({type:'done',frame,step,ratio:sim.ratio()},[frame.p.buffer])
+      postMessage({type:'done',frame,step,ratio:length(frame,0)/(sim.initial||1)},[frame.p.buffer])
       paused=true;model=null
    }else{
       let p=sim.p.slice()
@@ -47,7 +47,7 @@ function tick(){
 }
 self.onmessage=({data:m})=>{
  try{
-   if(m.type==='layout'){postMessage({type:'layout',g:layout(m.art,m.opt,rules)});return}
+   if(m.type==='layout'){postMessage({type:'layout',g:layout(m.art,m.opt,rules,m.fields)});return}
    if(m.type==='check'){
      const sample=runModel(m.g,m.params,rules)
      // Run actual force calculations at early and late growth.

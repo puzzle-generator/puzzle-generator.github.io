@@ -92,7 +92,9 @@ export function mount({stage,style,ico,payload,commit}){
    const next={...applied}
    if(text===baseline())delete next[key]
    else next[key]=text
-   const data=payload(),signature=JSON.stringify([data.opt,data.params])
+   let data
+   try{data=payload()}catch(e){status(e.message,true);return}
+   const signature=JSON.stringify([data.opt,data.params,data.fields])
    const w=tester=makeWorker(edits(stage,style,next)),id=version,forKey=key
    $('#applyCode').disabled=true;status('Testing code…')
    const error=message=>{if(id!==version||dead)return;cancel();status(message,true)}
@@ -101,8 +103,9 @@ export function mount({stage,style,ico,payload,commit}){
       if(id!==version||dead||key!==forKey)return
       if(m.type==='error')return error(String(m.message))
       if(m.type!==(stage?'checked':'layout'))return
-      const current=payload()
-      if(signature!==JSON.stringify([current.opt,current.params]))return error('Settings changed during the test. Apply again.')
+      let current
+      try{current=payload()}catch(e){return error(e.message)}
+      if(signature!==JSON.stringify([current.opt,current.params,current.fields]))return error('Settings changed during the test. Apply again.')
       cancel();applied=next;delete drafts[key]
       if(reset)select()
       mark()

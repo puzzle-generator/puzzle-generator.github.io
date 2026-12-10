@@ -90,9 +90,16 @@ export function bow(amplitude, t) {
   return 0.027 * amplitude * Math.max(0, 1 - t / 0.36)
 }
 
-export function bending(h, turn2, distance, bend, curl, t) {
+export function bending(h, turn2, distance, bend, curl, t, params) {
   // Preferred curvature increases farther from the body.
   const r2 = distance * distance
+  if (params?.style === 'Coil') {
+    // The original rod energy has two minima at equal and opposite curvature.
+    // Early stiffness suppresses short ripples while the first broad bows form.
+    const theta = h * curl * (1 / 6 + 5 / 6 * r2 / (.55 + r2))
+    const stiffness = bend * (1 + 11 * Math.max(0, 1 - t / .7) ** 2)
+    return .51 * h * stiffness * (turn2 - theta ** 2) / Math.max(1e-9, turn2 + theta ** 2)
+  }
   const theta = h * curl * (0.22 + 0.78 * r2 / (0.45 + r2))
   const smooth = 0.51 * bend * (1 + 1.8 * (1 - t) ** 3)
   // Either sign of the bend is equally welcome.
