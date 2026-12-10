@@ -443,6 +443,14 @@ assert.ok(upperTentacle>=0&&lowerTentacle>=0&&upperTentacle!==lowerTentacle)
 assert.ok(freshOctopus.rods.some(([, ,type,a,b])=>!type&&
  ((a===upperTentacle&&b===lowerTentacle)||(b===upperTentacle&&a===lowerTentacle))))
 assert.equal(pieceAt(freshOctopus,55,187),-1)
+// The original eye divider joins two fixed pieces even when the surrounding grid changes.
+for(const grid of [freshOctopus,layout(octopus,{...layoutDefaults,tile:'voronoi',size:17,seed:42})]){
+ const eye=[pieceAt(grid,217.91,147.50),pieceAt(grid,232.73,154.30)]
+ assert.ok(eye.every(id=>id>=0)&&eye[0]!==eye[1])
+ const border=grid.rods.filter(([, , ,a,b])=>eye.includes(a)||eye.includes(b))
+ assert.ok(border.every(([, ,type])=>type!==0))
+ assert.ok(border.some(([, ,type,a,b])=>type===2&&eye.includes(a)&&eye.includes(b)&&a!==b))
+}
 assert.ok(markedOctopus.tiles.length>freshOctopus.tiles.length)
 console.log('Passed generated octopus lettering and editable fixed letter contours, counters, clipping, simulation and export.')
 
