@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Coil — Puzzle Studio</title>
+<link rel="icon" href="./mark.svg"><link rel="preload" as="font" href="./dm.woff2" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+ <div class="identity"><img src="./mark.svg" width="36" height="36" alt=""><strong>Coil</strong><span>Puzzle Studio</span></div>
+ <nav id="steps" aria-label="Puzzle workflow"></nav>
+ <div class="utilities"><button id="reset" title="Reset project" aria-label="Reset project"></button><button id="guide"></button></div>
+</header>
+<main>
+ <aside>
+   <div id="fields"></div>
+   <div id="actions"></div>
+ </aside>
+ <section id="stage" aria-label="Puzzle preview">
+   <canvas id="canvas" aria-label="Interactive puzzle drawing. Drag to pan or pinch to zoom."></canvas>
+   <div class="stageHead">
+     <div id="stats" class="float"></div>
+     <div id="memory" hidden>
+       <div id="keepTools" class="float"></div>
+       <div id="keepMenu" class="float" hidden></div>
+     </div>
+     <div class="modes">
+       <button id="colors" class="float" aria-label="Choose color palette" title="Color palette"></button>
+       <div id="swatches" class="float" hidden></div>
+     </div>
+   </div>
+   <div id="pairLabels" hidden></div>
+   <div id="ruler"></div>
+   <div id="zoom" class="float"></div>
+   <button id="wide" class="float" title="Expand workspace" aria-label="Expand workspace"></button>
+   <div id="working" hidden></div>
+   <div id="toast" role="status" hidden></div>
+ </section>
+</main>
+<div id="drop" hidden>Drop SVG to load shape</div>
+<input type="file" accept=".svg,image/svg+xml" id="file" hidden>
+<dialog id="modal"></dialog>
+<dialog id="wideCode" aria-label="Expanded JavaScript editor"></dialog>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

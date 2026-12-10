@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Coil · isolated script runner</title>
+<script>
+'use strict'
+// No same-origin grant. Never insert editor contents into the document.
+window.addEventListener('message',function open(event){
+  if(event.source!==parent||!event.ports[0])return
+  window.removeEventListener('message',open)
+  const port=event.ports[0]
+  const stop=message=>port.postMessage({type:'error',message:String(message).slice(0,400)})
+  try{
+    const url=URL.createObjectURL(new Blob([event.data],{type:'text/javascript'}))
+    const worker=new Worker(url)
+    URL.revokeObjectURL(url)
+    worker.onerror=e=>{e.preventDefault();stop((e.lineno?'Line '+e.lineno+' · ':'')+(e.message||'Could not read the function.'))}
+    worker.onmessage=({data})=>{
+      const buffer=(data?.p||data?.frame?.p)?.buffer
+      port.postMessage(data,buffer instanceof ArrayBuffer?[buffer]:[])
+    }
+    port.onmessage=e=>{
+      if(e.data.type==='stop'){worker.terminate();port.close()}
+      else worker.postMessage(e.data)
+    }
+    window.addEventListener('pagehide',()=>worker.terminate(),{once:true})
+  }catch(e){stop(e.message)}
+})
+</script>
