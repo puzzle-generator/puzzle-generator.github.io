@@ -152,8 +152,8 @@ function keepUI(preserveMenu=false){
  if($('#keepCurrent'))$('#keepCurrent').onclick=()=>{memory.replace();keepUI();resetView();notify('Current puzzle kept.')}
  $('#forget').onclick=()=>{memory.clear();keepUI();resetView()}
  if(comparing){
-   $('#pairLabels').innerHTML='<div><strong>Kept · '+kind+'</strong><small>'+saved.g.tiles.length+' pieces · '+Number(saved.params.growth)+'×</small><button id="restoreCompare">Restore</button></div>'+
-    '<div><strong>Current · '+(stageNo===0?'Layout':esc(params.style))+'</strong><small>'+g.tiles.length+' pieces · '+params.growth+'×</small></div>'
+   $('#pairLabels').innerHTML='<div><strong>Current · '+(stageNo===0?'Layout':esc(params.style))+'</strong><small>'+g.tiles.length+' pieces · '+params.growth+'×</small></div>'+
+    '<div><strong>Kept · '+kind+'</strong><small>'+saved.g.tiles.length+' pieces · '+Number(saved.params.growth)+'×</small><button id="restoreCompare">Restore</button></div>'
    $('#restoreCompare').onclick=restoreKept
  }
  draw()
@@ -206,11 +206,11 @@ function render(){
    ctx.save();ctx.beginPath();ctx.rect(pos,0,half,h);ctx.clip()
    const cx=pos+half/2+view.x
    const boxes=paint(ctx,graph,drawing,fill,cx,y,k,stageNo===3,current&&stageNo===0)
-   if(current)textPane={left:cx-k*graph.W/2,top:y-k*graph.H/2,k,boxes,start:pos}
+   if(current)textPane={left:cx-k*graph.W/2,top:y-k*graph.H/2,k,boxes,width:half}
    ctx.restore();return k
  }
- if(comparing)pane(0,memory.kept.g,memory.kept.frame,keptColors)
- const k=pane(comparing?half:0,g,frame,colors,true)
+ const k=pane(0,g,frame,colors,true)
+ if(comparing)pane(half,memory.kept.g,memory.kept.frame,keptColors)
  const px=k*g.H/(stageNo===3?outputHeight:opts.height)
  const len=[1,2,5,10,20,25,50,100,200,500,1000].filter(a=>px*a<Math.min(92,w*.17)).at(-1)||1
  $('#ruler').innerHTML=len+' mm<div style="width:'+Math.round(px*len)+'px"></div>'
@@ -234,7 +234,7 @@ function setPlacing(on){
 }
 function textPosition(e){
  const r=canvas.getBoundingClientRect(),x=e.clientX-r.left
- if(!textPane||x<textPane.start)return
+ if(!textPane||x<0||x>=textPane.width)return
  return [(x-textPane.left)/textPane.k,(e.clientY-r.top-textPane.top)/textPane.k]
 }
 canvas.onpointerdown=e=>{

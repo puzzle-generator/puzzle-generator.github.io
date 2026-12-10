@@ -426,6 +426,23 @@ for(let i=1;i<=12;i++)solidModel.step(i)
 assert.deepEqual(fixedCoordinates(finish(solidModel.current)),solidWalls)
 const markedOctopus=layout(octopus,layoutDefaults,rules,[{...field,x:.62,y:.18,size:.035,paths}])
 const freshOctopus=layout(octopus,layoutDefaults)
+function pieceAt(g,x,y){
+ x/=g.unit;y/=g.unit
+ return g.tiles.findIndex(rings=>{
+   let inside=false
+   for(const ring of rings)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+     const a=g.points[ring[j]],b=g.points[ring[i]]
+     if((a[1]>y)!==(b[1]>y)&&x<a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]))inside=!inside
+   }
+   return inside
+ })
+}
+// Both points are inside the original tentacle insert. Its neighbor is open air.
+const upperTentacle=pieceAt(freshOctopus,72,178),lowerTentacle=pieceAt(freshOctopus,78,184)
+assert.ok(upperTentacle>=0&&lowerTentacle>=0&&upperTentacle!==lowerTentacle)
+assert.ok(freshOctopus.rods.some(([, ,type,a,b])=>!type&&
+ ((a===upperTentacle&&b===lowerTentacle)||(b===upperTentacle&&a===lowerTentacle))))
+assert.equal(pieceAt(freshOctopus,55,187),-1)
 assert.ok(markedOctopus.tiles.length>freshOctopus.tiles.length)
 console.log('Passed generated octopus lettering and editable fixed letter contours, counters, clipping, simulation and export.')
 

@@ -25,7 +25,7 @@ Upload the contents of this project to the root of a GitHub repository. The app 
 
 The default octopus is generated from the source artwork, a warped brick grid and the Coil solver. At 500 mm tall it uses 20 mm pieces, 60% grid noise, 1.5× noise scale and seed 7. Each free seam grows exponentially at a seeded rate. Half the seams receive an initial bow on average. Rest lengths grow for the first 320 of 596 iterations. The remaining iterations settle the curves under bending, contact and piece-area forces. The reported final edge-length ratio measures the smoothed cuts that go into the SVG. Export height and cut colors can be changed on the finished puzzle.
 
-![Archived 369-piece octopus beside the 373-piece default produced by the browser solver](images/octopus-comparison.png)
+The curved insert in the left tentacle follows the original artwork. Its fixed outer edges enclose ordinary puzzle tiles, so changing the grid changes the cuts inside the insert.
 
 In both **Layout** and **Physics**, type a value and press Enter or leave the field to apply it. Slider endpoints and increments only affect dragging. The numeric field shows the active value, including values outside the track. Iterations must be a positive integer. Extreme settings can take much longer to compute or produce invalid geometry.
 
